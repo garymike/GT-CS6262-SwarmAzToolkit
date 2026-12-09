@@ -20,5 +20,8 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
       github-actions:
         patterns: ["*"]
