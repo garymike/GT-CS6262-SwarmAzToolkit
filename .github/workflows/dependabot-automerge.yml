@@ -1,0 +1,134 @@
+name: Dependabot auto-merge
+
+# Turns on GitHub auto-merge for the Dependabot PRs this repo's level allows.
+# GitHub then merges only once every required check passes, so the required
+# checks ARE the review: a level is only as good as what they run.
+#
+# The level comes from `automerge:` in .github/repo-metadata.yml, read from the
+# base commit, so a PR cannot change its own level:
+#
+#   tested   minor and patch updates in every ecosystem, GitHub Actions updates,
+#            and the grouped security updates at any size. For repos whose
+#            required checks run tests, a type check or a build over the code a
+#            dependency touches.
+#   scanned  GitHub Actions updates (minor/patch) and the grouped security
+#            updates (minor/patch) only. For repos whose required checks are
+#            scans. Add a test job and move the repo to `tested`.
+#   manual   nothing. Also the default when the field is missing.
+#
+# Majors never auto-merge, and below 1.0 a minor bump counts as a major.
+# Neither does an update Dependabot cannot classify (a digest-only bump).
+# The exception is the garymike/security-workflows pins: our own code, which
+# the required checks run, and which Dependabot labels semver-major because a
+# branch ref has no version.
+#
+# OFF until you opt in, because a template copies files but not settings:
+#   1. main requires checks (branch protection or a ruleset). This workflow
+#      refuses to act when none are visible, because `gh pr merge --auto` on a
+#      branch with nothing required merges at once, untested;
+#   2. Settings > General > "Allow auto-merge" is on;
+#   3. gh variable set DEPENDABOT_AUTOMERGE --body true
+#
+# A merge made by GITHUB_TOKEN does not trigger other workflows: push-to-main
+# jobs (CodeQL, Pages, image publish) do not run for these merges, and the
+# weekly schedule covers main. Set `deploys-on-merge:` in repo-metadata.yml so
+# the weekly audit can flag repos where that matters.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  automerge:
+    # The PR author, not github.actor: a re-run or a push by someone else onto
+    # the Dependabot branch must not count. fetch-metadata also refuses a PR that
+    # carries a commit Dependabot did not author.
+    # Skip a PR that already has auto-merge on: dependabot-keep-current.yml (or a
+    # person) updated its branch with a merge commit Dependabot did not author,
+    # which fetch-metadata would reject, and there is nothing left to decide.
+    if: >-
+      vars.DEPENDABOT_AUTOMERGE == 'true' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.auto_merge == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write        # merge the PR once the checks pass
+      pull-requests: write   # enable auto-merge on it
+    steps:
+      - name: Read the Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Decide, then enable auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          GROUP: ${{ steps.meta.outputs.dependency-group }}
+          DEPS_JSON: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          set -euo pipefail
+          hold() { echo "::notice::Left for review: $1"; exit 0; }
+
+          # 1. The level, from the base commit.
+          level=$(gh api "repos/$REPO/contents/.github/repo-metadata.yml?ref=$BASE_SHA" --jq '.content' 2>/dev/null \
+                    | base64 -d | sed -n 's/^automerge:[[:space:]]*\([a-z]*\).*/\1/p' | head -1 || true)
+          level=${level:-manual}
+          case "$level" in tested|scanned|manual) ;; *) hold "unknown level '$level' in repo-metadata.yml" ;; esac
+          [ "$level" = manual ] && hold "this repo's level is manual"
+
+          # 2. Classify the update.
+          total=$(jq 'length' <<<"$DEPS_JSON")
+          ours=$(jq '[.[] | select(.dependencyName | startswith("garymike/security-workflows/"))] | length' <<<"$DEPS_JSON")
+          own_pins=false
+          [ "$ECOSYSTEM" = github_actions ] && [ "$total" -gt 0 ] && [ "$ours" -eq "$total" ] && own_pins=true
+          security=false
+          [ "$GROUP" = security ] && security=true
+
+          case "$UPDATE_TYPE" in
+            version-update:semver-patch|version-update:semver-minor) size=small ;;
+            version-update:semver-major) size=major ;;
+            *) size=unknown ;;
+          esac
+          # Below 1.0, Cargo and npm's caret ranges treat a minor bump as breaking
+          # (0.58 -> 0.62 is a new API), but Dependabot still labels it minor.
+          zero_minor=$(jq '[.[] | select((.prevVersion // "") | test("^v?0\\.")) | select(.updateType == "version-update:semver-minor")] | length' <<<"$DEPS_JSON")
+          [ "$size" = small ] && [ "$zero_minor" -gt 0 ] && size=major
+
+          # 3. Apply the level.
+          reason="level $level allows it"
+          if [ "$own_pins" = true ]; then
+            # Our own reusable workflows. Dependabot labels a pin move semver-major
+            # because the ref has no version; the required checks run the new pin.
+            reason="every update is a garymike/security-workflows pin"
+          elif [ "$size" = unknown ]; then
+            hold "Dependabot could not classify this update ('$UPDATE_TYPE')"
+          elif [ "$security" = true ]; then
+            if [ "$level" = tested ] || [ "$size" = small ]; then :; else hold "a major security update in a scanned repo"; fi
+          elif [ "$size" = major ]; then
+            hold "a major version"
+          elif [ "$ECOSYSTEM" = github_actions ] || [ "$level" = tested ]; then
+            :
+          else
+            hold "$ECOSYSTEM version updates need level 'tested' (this repo is '$level')"
+          fi
+
+          # 4. Refuse when nothing is required: auto-merge would merge at once.
+          classic=$(gh api "repos/$REPO/branches/$BASE_REF" --jq '[.protection.required_status_checks.contexts // [] | .[]] | length' 2>/dev/null || echo 0)
+          rules=$(gh api "repos/$REPO/rules/branches/$BASE_REF" --jq '[.[] | select(.type == "required_status_checks")] | length' 2>/dev/null || echo 0)
+          if [ "$classic" -eq 0 ] && [ "$rules" -eq 0 ]; then
+            echo "::error::$BASE_REF requires no status checks, so auto-merge would merge this PR untested. Add required checks first."
+            exit 1
+          fi
+
+          # 5. Merge with a method the repo allows.
+          method=$(gh api "repos/$REPO" --jq 'if .allow_squash_merge then "squash" elif .allow_merge_commit then "merge" else "rebase" end')
+          gh pr merge --auto "--$method" "$PR_URL"
+          echo "::notice::Auto-merge enabled ($method) because $reason: level=$level ecosystem=$ECOSYSTEM update=$UPDATE_TYPE group=${GROUP:-none}. GitHub merges once the required checks pass."

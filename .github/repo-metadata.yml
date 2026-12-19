@@ -4,8 +4,17 @@
 #
 # visibility: public | private
 # purpose: free-text description of what this repo is for
+# automerge: tested | scanned | manual. Which Dependabot PRs auto-merge once the
+#   required checks pass (see .github/workflows/dependabot-automerge.yml).
+#   tested = minor/patch everywhere (required checks run the code);
+#   scanned = GitHub Actions + minor/patch security updates (required checks are scans);
+#   manual = nothing.
+# deploys-on-merge: none | pages | render | komodo | ghcr. What a merge to main ships.
+#   Auto-merges use GITHUB_TOKEN, which does not trigger push workflows.
 
 visibility: public
+automerge: scanned
+deploys-on-merge: none
 purpose: >
   Georgia Tech CS6262 (Network Security) coursework — SwarmAz toolkit,
   PowerShell-based Azure security tooling.
