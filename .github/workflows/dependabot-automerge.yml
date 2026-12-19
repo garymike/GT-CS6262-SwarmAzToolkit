@@ -4,6 +4,7 @@ name: Dependabot auto-merge
 # .github/repo-metadata.yml allows (tested | scanned | manual); GitHub merges once
 # the required checks pass. The logic lives in garymike/security-workflows; see
 # the header of its dependabot-automerge.yml. Off unless DEPENDABOT_AUTOMERGE=true.
+# An open issue labelled `automerge-freeze` pauses it (circuit breaker).
 
 on:
   pull_request:
@@ -13,13 +14,13 @@ permissions:
 
 jobs:
   automerge:
-    # The PR author, not github.actor; skip PRs whose auto-merge is already on
-    # (a branch update by keep-current carries a commit Dependabot did not write).
+    # The PR author, not github.actor. Every run re-decides: a PR that already
+    # has auto-merge is switched off first, so new content is judged afresh.
     if: >-
       vars.DEPENDABOT_AUTOMERGE == 'true' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.auto_merge == null
+      github.event.pull_request.user.login == 'dependabot[bot]'
     permissions:
       contents: write        # merge the PR once the checks pass
-      pull-requests: write   # enable auto-merge on it
-    uses: garymike/security-workflows/.github/workflows/dependabot-automerge.yml@c585f10b9059ebe864049be297900d6070cc8103
+      pull-requests: write   # enable auto-merge on it; list its files
+      issues: read           # the automerge-freeze circuit breaker
+    uses: garymike/security-workflows/.github/workflows/dependabot-automerge.yml@bc3d6802934b17c5f1dfb4f4b52d6c7fe4b6a201
