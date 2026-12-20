@@ -2,8 +2,9 @@ name: Dependabot keep current
 
 # Keeps the strict auto-merge queue moving: updates the oldest auto-merge PR that
 # is behind and dispatches the workflows in AUTOMERGE_DISPATCH, after checking
-# each against an allowlist. The logic lives in garymike/security-workflows; see
-# the header of its dependabot-keep-current.yml.
+# each against an allowlist. While an issue labelled `automerge-freeze` is open
+# it switches auto-merge off on Dependabot PRs instead. The logic lives in
+# garymike/security-workflows; see the header of its dependabot-keep-current.yml.
 
 on:
   # A finished check may be the one an auto-merge was waiting for. Names that do
@@ -13,6 +14,9 @@ on:
     types: [completed]
   schedule:
     - cron: '41 */6 * * *'   # backstop: workflow_run chains stop after three levels
+  # A freeze takes effect at once, not at the next schedule.
+  issues:
+    types: [opened, labeled, reopened]
   workflow_dispatch:
 
 permissions:
@@ -28,13 +32,16 @@ jobs:
       vars.DEPENDABOT_AUTOMERGE == 'true' &&
       (github.event_name != 'workflow_run' ||
        github.event.workflow_run.event == 'pull_request' ||
-       github.event.workflow_run.event == 'workflow_dispatch')
+       github.event.workflow_run.event == 'workflow_dispatch') &&
+      (github.event_name != 'issues' ||
+       contains(github.event.issue.labels.*.name, 'automerge-freeze'))
     permissions:
       contents: write        # update the PR branch (GitHub makes the merge commit)
-      pull-requests: write   # the update-branch endpoint
+      pull-requests: write   # the update-branch endpoint; switch auto-merge off
       actions: write         # dispatch the workflows behind the required checks
       checks: read           # read each PR's check runs
       statuses: read         # and its commit statuses
-    uses: garymike/security-workflows/.github/workflows/dependabot-keep-current.yml@c585f10b9059ebe864049be297900d6070cc8103
+      issues: read           # the automerge-freeze circuit breaker
+    uses: garymike/security-workflows/.github/workflows/dependabot-keep-current.yml@bc3d6802934b17c5f1dfb4f4b52d6c7fe4b6a201
     with:
       dispatch: ${{ vars.AUTOMERGE_DISPATCH }}
