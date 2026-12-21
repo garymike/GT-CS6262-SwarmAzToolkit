@@ -40,8 +40,8 @@ jobs:
       pull-requests: write   # the update-branch endpoint; switch auto-merge off
       actions: write         # dispatch the workflows behind the required checks
       checks: read           # read each PR's check runs
-      statuses: read         # and its commit statuses
+      statuses: write        # report the re-run results as commit statuses
       issues: read           # the automerge-freeze circuit breaker
-    uses: garymike/security-workflows/.github/workflows/dependabot-keep-current.yml@9e9523bdc73a3a940e4ee1f45014c348c644137c
+    uses: garymike/security-workflows/.github/workflows/dependabot-keep-current.yml@1779524813ac6464b810d1e20ef4c75e6c43b544
     with:
       dispatch: ${{ vars.AUTOMERGE_DISPATCH }}
